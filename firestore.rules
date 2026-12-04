@@ -1,0 +1,807 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Hardened Global Primitives
+    // -------------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isPrimaryAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'dikshithbr1354@gmail.com';
+    }
+
+    function isAdmin() {
+      return isPrimaryAdmin()
+        || (
+          isVerifiedUser()
+          && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        );
+    }
+
+    function isCoach() {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/coaches/$(request.auth.uid));
+    }
+
+    function isStaff() {
+      return isAdmin() || isCoach();
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmail(email) {
+      return email is string
+        && email.size() >= 3
+        && email.size() <= 254
+        && email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$');
+    }
+
+    function isValidPhotoUrl(url) {
+      return url is string
+        && url.size() <= 1024
+        && (url == '' || url.matches('^https?://.*$'));
+    }
+
+    function isValidCategory(category) {
+      return category is string && category in ['kids', 'adults', 'elite'];
+    }
+
+    function isValidDateString(val) {
+      return val is string && val.size() == 10 && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidMonthString(val) {
+      return val is string && val.size() == 7 && val.matches('^\\d{4}-\\d{2}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints (Synchronized with firebase-blueprint.json)
+    // -------------------------------------------------------------------------
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'email',
+          'displayName',
+          'photoURL',
+          'role',
+          'createdAt',
+          'lastLoginAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'photoURL',
+          'role',
+          'createdAt',
+          'lastLoginAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && isValidEmail(data.email)
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 120
+        && isValidPhotoUrl(data.photoURL)
+        && data.role is string
+        && data.role in ['primary_admin', 'admin', 'coach', 'member']
+        && data.createdAt is timestamp
+        && data.lastLoginAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminGrant(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'email',
+          'displayName',
+          'role',
+          'grantedBy',
+          'grantedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'role',
+          'grantedBy',
+          'grantedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && isValidEmail(data.email)
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 120
+        && data.role is string
+        && data.role in ['primary_admin', 'admin']
+        && isValidId(data.grantedBy)
+        && data.grantedAt is timestamp;
+    }
+
+    function isValidCoachGrant(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'email',
+          'displayName',
+          'role',
+          'grantedBy',
+          'grantedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'role',
+          'grantedBy',
+          'grantedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && isValidEmail(data.email)
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 120
+        && data.role == 'coach'
+        && isValidId(data.grantedBy)
+        && data.grantedAt is timestamp;
+    }
+
+    function isValidBatch(data, batchId) {
+      return data.keys().hasAll([
+          'id',
+          'name',
+          'category',
+          'days',
+          'startTime',
+          'endTime',
+          'court',
+          'coachName',
+          'capacity',
+          'active',
+          'createdByUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'name',
+          'category',
+          'days',
+          'startTime',
+          'endTime',
+          'court',
+          'coachName',
+          'capacity',
+          'active',
+          'createdByUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == batchId
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 100
+        && isValidCategory(data.category)
+        && data.days is list
+        && data.days.size() >= 1
+        && data.days.size() <= 7
+        && data.days.hasOnly(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'])
+        && data.startTime is string
+        && data.startTime.size() >= 4
+        && data.startTime.size() <= 16
+        && data.endTime is string
+        && data.endTime.size() >= 4
+        && data.endTime.size() <= 16
+        && data.court is string
+        && data.court.size() <= 60
+        && data.coachName is string
+        && data.coachName.size() <= 120
+        && data.capacity is int
+        && data.capacity >= 1
+        && data.capacity <= 200
+        && data.active is bool
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudent(data, studentId) {
+      return data.keys().hasAll([
+          'id',
+          'fullName',
+          'category',
+          'batchId',
+          'guardianName',
+          'phone',
+          'joinDate',
+          'active',
+          'notes',
+          'createdByUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'fullName',
+          'category',
+          'batchId',
+          'guardianName',
+          'phone',
+          'joinDate',
+          'active',
+          'notes',
+          'createdByUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == studentId
+        && data.fullName is string
+        && data.fullName.size() >= 1
+        && data.fullName.size() <= 120
+        && isValidCategory(data.category)
+        && isValidId(data.batchId)
+        && data.guardianName is string
+        && data.guardianName.size() <= 120
+        && data.phone is string
+        && data.phone.size() <= 30
+        && isValidDateString(data.joinDate)
+        && data.active is bool
+        && data.notes is string
+        && data.notes.size() <= 500
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAttendanceSession(data, sessionId) {
+      return data.keys().hasAll([
+          'id',
+          'batchId',
+          'batchName',
+          'category',
+          'date',
+          'records',
+          'presentCount',
+          'absentCount',
+          'makeupCount',
+          'totalCount',
+          'note',
+          'markedByUid',
+          'markedByName',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'batchId',
+          'batchName',
+          'category',
+          'date',
+          'records',
+          'presentCount',
+          'absentCount',
+          'makeupCount',
+          'totalCount',
+          'note',
+          'markedByUid',
+          'markedByName',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == sessionId
+        && isValidId(data.batchId)
+        && data.batchName is string
+        && data.batchName.size() >= 1
+        && data.batchName.size() <= 100
+        && isValidCategory(data.category)
+        && isValidDateString(data.date)
+        && data.id == (data.batchId + '_' + data.date)
+        && data.records is map
+        && data.records.size() <= 200
+        && data.presentCount is int
+        && data.presentCount >= 0
+        && data.presentCount <= 200
+        && data.absentCount is int
+        && data.absentCount >= 0
+        && data.absentCount <= 200
+        && data.makeupCount is int
+        && data.makeupCount >= 0
+        && data.makeupCount <= 200
+        && data.totalCount is int
+        && data.totalCount >= 0
+        && data.totalCount <= 200
+        && (data.presentCount + data.absentCount + data.makeupCount) == data.totalCount
+        && data.totalCount == data.records.size()
+        && data.note is string
+        && data.note.size() <= 500
+        && isValidId(data.markedByUid)
+        && data.markedByName is string
+        && data.markedByName.size() >= 1
+        && data.markedByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFeeSettings(data) {
+      return data.keys().hasAll([
+          'kidsFee',
+          'adultsFee',
+          'eliteFee',
+          'currency',
+          'updatedByUid',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'kidsFee',
+          'adultsFee',
+          'eliteFee',
+          'currency',
+          'updatedByUid',
+          'updatedAt'
+        ])
+        && data.kidsFee is number
+        && data.kidsFee >= 0
+        && data.kidsFee <= 1000000
+        && data.adultsFee is number
+        && data.adultsFee >= 0
+        && data.adultsFee <= 1000000
+        && data.eliteFee is number
+        && data.eliteFee >= 0
+        && data.eliteFee <= 1000000
+        && data.currency is string
+        && data.currency in ['INR', 'USD', 'EUR', 'GBP']
+        && isValidId(data.updatedByUid)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFeeRecord(data, recordId) {
+      return data.keys().hasAll([
+          'id',
+          'month',
+          'studentId',
+          'studentName',
+          'batchId',
+          'category',
+          'amount',
+          'status',
+          'paymentMethod',
+          'paidAt',
+          'note',
+          'updatedByUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'month',
+          'studentId',
+          'studentName',
+          'batchId',
+          'category',
+          'amount',
+          'status',
+          'paymentMethod',
+          'paidAt',
+          'note',
+          'updatedByUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == recordId
+        && isValidMonthString(data.month)
+        && isValidId(data.studentId)
+        && data.id == (data.month + '_' + data.studentId)
+        && data.studentName is string
+        && data.studentName.size() >= 1
+        && data.studentName.size() <= 120
+        && isValidId(data.batchId)
+        && isValidCategory(data.category)
+        && data.amount is number
+        && data.amount >= 0
+        && data.amount <= 1000000
+        && data.status is string
+        && data.status in ['paid', 'pending']
+        && data.paymentMethod is string
+        && data.paymentMethod in ['', 'upi', 'cash', 'bank_transfer', 'card']
+        && data.paidAt is string
+        && data.paidAt.size() <= 10
+        && (data.paidAt == '' || isValidDateString(data.paidAt))
+        && data.note is string
+        && data.note.size() <= 300
+        && isValidId(data.updatedByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: /users/{userId}
+    // -------------------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isVerifiedUser()
+        && isValidId(userId)
+        && (request.auth.uid == userId || isPrimaryAdmin());
+
+      allow list: if isVerifiedUser()
+        && (isPrimaryAdmin() || resource.data.uid == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().lastLoginAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          incoming().role == 'member'
+          || (
+            isPrimaryAdmin()
+            && incoming().role == 'primary_admin'
+            && existsAfter(/databases/$(database)/documents/admins/$(userId))
+          )
+        );
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Self login & profile refresh (cannot alter role)
+          (
+            request.auth.uid == userId
+            && incoming().email == request.auth.token.email
+            && incoming().lastLoginAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'photoURL',
+              'email',
+              'lastLoginAt',
+              'updatedAt'
+            ])
+          )
+          // Action 2: Primary admin self-bootstrap sync
+          || (
+            isPrimaryAdmin()
+            && request.auth.uid == userId
+            && incoming().email == request.auth.token.email
+            && incoming().lastLoginAt == request.time
+            && incoming().role == 'primary_admin'
+            && existsAfter(/databases/$(database)/documents/admins/$(userId))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'photoURL',
+              'email',
+              'lastLoginAt',
+              'updatedAt',
+              'role'
+            ])
+          )
+          // Action 3: Primary admin assigns admin, coach, or member atomically
+          || (
+            isPrimaryAdmin()
+            && userId != request.auth.uid
+            && existing().role != 'primary_admin'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'role',
+              'updatedAt'
+            ])
+            && (
+              (
+                incoming().role == 'admin'
+                && existsAfter(/databases/$(database)/documents/admins/$(userId))
+                && !existsAfter(/databases/$(database)/documents/coaches/$(userId))
+              )
+              || (
+                incoming().role == 'coach'
+                && existsAfter(/databases/$(database)/documents/coaches/$(userId))
+                && !existsAfter(/databases/$(database)/documents/admins/$(userId))
+              )
+              || (
+                incoming().role == 'member'
+                && !existsAfter(/databases/$(database)/documents/admins/$(userId))
+                && !existsAfter(/databases/$(database)/documents/coaches/$(userId))
+              )
+            )
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: /admins/{userId}
+    // -------------------------------------------------------------------------
+    match /admins/{userId} {
+      allow get: if isVerifiedUser()
+        && isValidId(userId)
+        && (request.auth.uid == userId || isPrimaryAdmin());
+
+      allow list: if isVerifiedUser()
+        && (isPrimaryAdmin() || resource.data.uid == request.auth.uid);
+
+      allow create: if isPrimaryAdmin()
+        && isValidId(userId)
+        && isValidAdminGrant(incoming(), userId)
+        && incoming().grantedBy == request.auth.uid
+        && incoming().grantedAt == request.time
+        && existsAfter(/databases/$(database)/documents/users/$(userId))
+        && !existsAfter(/databases/$(database)/documents/coaches/$(userId))
+        && (
+          (
+            userId == request.auth.uid
+            && incoming().role == 'primary_admin'
+            && incoming().email == request.auth.token.email
+            && getAfter(/databases/$(database)/documents/users/$(userId)).data.role == 'primary_admin'
+          )
+          || (
+            userId != request.auth.uid
+            && incoming().role == 'admin'
+            && getAfter(/databases/$(database)/documents/users/$(userId)).data.role == 'admin'
+            && getAfter(/databases/$(database)/documents/users/$(userId)).data.email == incoming().email
+          )
+        );
+
+      allow update: if false;
+
+      allow delete: if isPrimaryAdmin()
+        && isValidId(userId)
+        && userId != request.auth.uid
+        && existing().role == 'admin'
+        && existsAfter(/databases/$(database)/documents/users/$(userId))
+        && getAfter(/databases/$(database)/documents/users/$(userId)).data.role in ['coach', 'member'];
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: /coaches/{userId}
+    // -------------------------------------------------------------------------
+    match /coaches/{userId} {
+      allow get: if isVerifiedUser()
+        && isValidId(userId)
+        && (request.auth.uid == userId || isPrimaryAdmin());
+
+      allow list: if isVerifiedUser()
+        && (isPrimaryAdmin() || resource.data.uid == request.auth.uid);
+
+      allow create: if isPrimaryAdmin()
+        && isValidId(userId)
+        && userId != request.auth.uid
+        && isValidCoachGrant(incoming(), userId)
+        && incoming().grantedBy == request.auth.uid
+        && incoming().grantedAt == request.time
+        && existsAfter(/databases/$(database)/documents/users/$(userId))
+        && !existsAfter(/databases/$(database)/documents/admins/$(userId))
+        && getAfter(/databases/$(database)/documents/users/$(userId)).data.role == 'coach'
+        && getAfter(/databases/$(database)/documents/users/$(userId)).data.email == incoming().email;
+
+      allow update: if false;
+
+      allow delete: if isPrimaryAdmin()
+        && isValidId(userId)
+        && userId != request.auth.uid
+        && existsAfter(/databases/$(database)/documents/users/$(userId))
+        && getAfter(/databases/$(database)/documents/users/$(userId)).data.role in ['admin', 'member'];
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: /batches/{batchId} (Admins & Coaches)
+    // -------------------------------------------------------------------------
+    match /batches/{batchId} {
+      allow get: if isStaff() && isValidId(batchId);
+      allow list: if isStaff();
+
+      allow create: if isStaff()
+        && isValidId(batchId)
+        && isValidBatch(incoming(), batchId)
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isStaff()
+        && isValidId(batchId)
+        && isValidBatch(incoming(), batchId)
+        && incoming().id == existing().id
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'category',
+          'days',
+          'startTime',
+          'endTime',
+          'court',
+          'coachName',
+          'capacity',
+          'active',
+          'updatedAt'
+        ]);
+
+      allow delete: if isStaff() && isValidId(batchId);
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: /students/{studentId} (Admins & Coaches)
+    // -------------------------------------------------------------------------
+    match /students/{studentId} {
+      allow get: if isStaff() && isValidId(studentId);
+      allow list: if isStaff();
+
+      allow create: if isStaff()
+        && isValidId(studentId)
+        && isValidStudent(incoming(), studentId)
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/batches/$(incoming().batchId));
+
+      allow update: if isStaff()
+        && isValidId(studentId)
+        && isValidStudent(incoming(), studentId)
+        && incoming().id == existing().id
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/batches/$(incoming().batchId))
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'fullName',
+          'category',
+          'batchId',
+          'guardianName',
+          'phone',
+          'joinDate',
+          'active',
+          'notes',
+          'updatedAt'
+        ]);
+
+      allow delete: if isStaff() && isValidId(studentId);
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: /attendance/{sessionId} (Admins & Coaches)
+    // -------------------------------------------------------------------------
+    match /attendance/{sessionId} {
+      allow get: if isStaff() && isValidId(sessionId);
+      allow list: if isStaff();
+
+      allow create: if isStaff()
+        && isValidId(sessionId)
+        && isValidAttendanceSession(incoming(), sessionId)
+        && incoming().markedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/batches/$(incoming().batchId));
+
+      allow update: if isStaff()
+        && isValidId(sessionId)
+        && isValidAttendanceSession(incoming(), sessionId)
+        && incoming().id == existing().id
+        && incoming().batchId == existing().batchId
+        && incoming().date == existing().date
+        && incoming().createdAt == existing().createdAt
+        && incoming().markedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'batchName',
+          'category',
+          'records',
+          'presentCount',
+          'absentCount',
+          'makeupCount',
+          'totalCount',
+          'note',
+          'markedByUid',
+          'markedByName',
+          'updatedAt'
+        ]);
+
+      allow delete: if isStaff() && isValidId(sessionId);
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: /feeSettings/{settingsId} (Admins ONLY — Coaches strictly denied)
+    // -------------------------------------------------------------------------
+    match /feeSettings/{settingsId} {
+      allow get: if isAdmin() && settingsId == 'default';
+      allow list: if isAdmin();
+
+      allow create: if isAdmin()
+        && settingsId == 'default'
+        && isValidFeeSettings(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && settingsId == 'default'
+        && isValidFeeSettings(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'kidsFee',
+          'adultsFee',
+          'eliteFee',
+          'currency',
+          'updatedByUid',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: /feeRecords/{recordId} (Admins ONLY — Coaches strictly denied)
+    // -------------------------------------------------------------------------
+    match /feeRecords/{recordId} {
+      allow get: if isAdmin() && isValidId(recordId);
+      allow list: if isAdmin();
+
+      allow create: if isAdmin()
+        && isValidId(recordId)
+        && isValidFeeRecord(incoming(), recordId)
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/students/$(incoming().studentId));
+
+      allow update: if isAdmin()
+        && isValidId(recordId)
+        && isValidFeeRecord(incoming(), recordId)
+        && incoming().id == existing().id
+        && incoming().month == existing().month
+        && incoming().studentId == existing().studentId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'studentName',
+          'batchId',
+          'category',
+          'amount',
+          'status',
+          'paymentMethod',
+          'paidAt',
+          'note',
+          'updatedByUid',
+          'updatedAt'
+        ]);
+
+      allow delete: if isAdmin() && isValidId(recordId);
+    }
+  }
+}

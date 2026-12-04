@@ -1,0 +1,6 @@
+{
+  "name": "LSA Attendance",
+  "description": "Attendance and member access portal for LSA Badminton Academy.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
