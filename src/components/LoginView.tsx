@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { AlertCircle, Loader2 } from 'lucide-react';
+import courtImage from '../assets/images/lsa_badminton_court_1796305062049.jpg';
 import { useAuth } from '../context/AuthContext';
 
-const COURT_IMAGE_SRC = '/src/assets/images/lsa_badminton_court_1796305062049.jpg';
+const COURT_IMAGE_SRC = courtImage;
 
 function GoogleMark() {
   return (
